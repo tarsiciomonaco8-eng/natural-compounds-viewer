@@ -1,0 +1,758 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Natural Compounds DB 🍅</title>
+<script src="https://cdn.jsdelivr.net/npm/@rdkit/rdkit/dist/RDKit_minimal.js"></script>
+<style>
+  :root {
+    --bg: #f5f4f0; --surface: #ffffff; --surface2: #f0ede6; --border: #d8d4cc;
+    --text: #1a1916; --muted: #6b6860; --accent: #1D9E75;
+    --accent-light: #E1F5EE; --accent-dark: #0F6E56;
+    --tag-bg: #EEEDFE; --tag-text: #3C3489;
+    --tag2-bg: #FCEFD8; --tag2-text: #8A5A14;
+  }
+  /* Tema SIEMPRE claro — no depende de prefers-color-scheme */
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { background: var(--bg) !important; color-scheme: light only; }
+  body { font-family: 'Georgia', serif; background: var(--bg); color: var(--text); min-height: 100vh; }
+
+  header { background: var(--surface); border-bottom: 1px solid var(--border); padding: 1.25rem 2rem; display: flex; align-items: baseline; gap: 1.5rem; flex-wrap: wrap; }
+  header h1 { font-size: 1.4rem; font-weight: normal; letter-spacing: -0.02em; }
+  header h1 span { color: var(--accent); font-style: italic; }
+  #stats-bar { font-family: monospace; font-size: 0.75rem; color: var(--muted); }
+  #rdkit-status { font-family: monospace; font-size: 0.68rem; color: var(--muted); }
+
+  .toolbar { padding: 0.75rem 2rem; background: var(--surface); border-bottom: 1px solid var(--border); display: flex; gap: 0.6rem; flex-wrap: wrap; align-items: center; }
+  .toolbar input, .toolbar select { font-family: monospace; font-size: 0.78rem; background: var(--surface2); border: 1px solid var(--border); color: var(--text); padding: 0.35rem 0.65rem; border-radius: 4px; outline: none; }
+  .toolbar input { width: 250px; }
+  .toolbar input:focus, .toolbar select:focus { border-color: var(--accent); }
+  .toolbar label { font-family: monospace; font-size: 0.7rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+  .filter-group { display: flex; align-items: center; gap: 0.35rem; }
+  #clear-btn { font-family: monospace; font-size: 0.72rem; background: none; border: 1px solid var(--border); color: var(--muted); padding: 0.35rem 0.65rem; border-radius: 4px; cursor: pointer; }
+  #clear-btn:hover { border-color: var(--accent); color: var(--accent); }
+  #search-hint { font-size: 0.65rem; color: var(--muted); font-family: monospace; }
+
+  .multiselect { position: relative; }
+  .multiselect-toggle {
+    font-family: monospace; font-size: 0.78rem; background: var(--surface2);
+    border: 1px solid var(--border); color: var(--text);
+    padding: 0.35rem 0.65rem; border-radius: 4px; cursor: pointer;
+    max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    display: inline-block; text-align: left;
+  }
+  .multiselect-toggle:hover { border-color: var(--accent); }
+  .multiselect-panel {
+    display: none; position: absolute; top: calc(100% + 4px); left: 0; z-index: 50;
+    background: var(--surface); border: 1px solid var(--border); border-radius: 6px;
+    padding: 0.5rem; min-width: 180px; max-height: 260px; overflow-y: auto;
+    box-shadow: 0 6px 18px rgba(0,0,0,0.15);
+  }
+  .multiselect-panel.open { display: block; }
+  .origin-option { display: flex; align-items: center; gap: 0.5rem; font-size: 0.78rem; padding: 0.3rem 0.4rem; border-radius: 4px; cursor: pointer; white-space: nowrap; }
+  .origin-option:hover { background: var(--surface2); }
+  .origin-option input { cursor: pointer; accent-color: var(--accent); }
+
+  main { padding: 1.25rem 2rem; }
+
+  .view-toggle { display: flex; gap: 0.4rem; margin-bottom: 1rem; }
+  .view-btn { font-family: monospace; font-size: 0.72rem; padding: 0.3rem 0.85rem; border: 1px solid var(--border); background: var(--surface); color: var(--muted); border-radius: 4px; cursor: pointer; }
+  .view-btn.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+  #table-view { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.8rem; }
+  thead th { font-family: monospace; font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.07em; color: var(--muted); text-align: left; padding: 0.45rem 0.65rem; border-bottom: 1px solid var(--border); white-space: nowrap; cursor: pointer; user-select: none; }
+  thead th:hover, thead th.sorted { color: var(--accent); }
+  tbody tr { border-bottom: 1px solid var(--border); cursor: pointer; }
+  tbody tr:hover { background: var(--surface2); }
+  tbody td { padding: 0.5rem 0.65rem; vertical-align: top; line-height: 1.5; }
+  .mono { font-family: monospace; font-size: 0.72rem; }
+  .smiles-cell { font-family: monospace; font-size: 0.68rem; color: var(--muted); max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: help; }
+  .tag { display: inline-block; background: var(--tag-bg); color: var(--tag-text); font-family: monospace; font-size: 0.65rem; padding: 0.12rem 0.4rem; border-radius: 3px; white-space: nowrap; }
+  .tag.origen { background: var(--accent-light); color: var(--accent-dark); margin: 0 2px 2px 0; }
+  .empty { color: var(--muted); font-style: italic; font-size: 0.72rem; }
+  .doi-link { font-family: monospace; font-size: 0.68rem; color: var(--accent); text-decoration: none; }
+  .doi-link:hover { text-decoration: underline; }
+
+  /* ── Estructura 2D — siempre fondo blanco, sin importar el tema del sistema ── */
+  .mol-box {
+    background: #ffffff !important; border: 1px solid var(--border); border-radius: 6px;
+    display: flex; align-items: center; justify-content: center; overflow: hidden;
+  }
+  .mol-box svg { background: #ffffff !important; display: block; }
+  .mol-empty { color: var(--muted); font-style: italic; font-size: 0.72rem; text-align: center; padding: 1rem; }
+  .mol-props { display: flex; gap: 0.9rem; font-family: monospace; font-size: 0.68rem; color: var(--muted); margin-top: 0.4rem; flex-wrap: wrap; }
+  .mol-props b { color: var(--text); }
+
+  #detail-panel { display: none; position: fixed; top: 0; right: 0; width: 460px; height: 100vh; background: var(--surface); border-left: 1px solid var(--border); overflow-y: auto; z-index: 100; padding: 1.5rem; box-shadow: -4px 0 20px rgba(0,0,0,0.08); }
+  #detail-panel h2 { font-size: 1.1rem; font-weight: bold; margin-bottom: 0.25rem; }
+  #detail-panel .close-btn { position: absolute; top: 1rem; right: 1rem; background: none; border: none; font-size: 1.2rem; cursor: pointer; color: var(--muted); }
+  .detail-section { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--border); }
+  .detail-section h3 { font-family: monospace; font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.07em; color: var(--muted); margin-bottom: 0.6rem; }
+  .detail-row { display: flex; justify-content: space-between; gap: 1rem; font-size: 0.8rem; margin-bottom: 0.35rem; }
+  .detail-row .dk { color: var(--muted); font-family: monospace; font-size: 0.7rem; min-width: 90px; }
+  .detail-row .dv { text-align: right; word-break: break-all; }
+  .ref-card { background: var(--surface2); border-radius: 5px; padding: 0.55rem 0.7rem; margin-bottom: 0.5rem; font-size: 0.75rem; }
+  .ref-card .ref-title { font-weight: bold; margin-bottom: 0.2rem; }
+  .ref-card .ref-meta { color: var(--muted); font-size: 0.68rem; line-height: 1.5; }
+
+  #card-view { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 1rem; }
+  .compound-card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; cursor: pointer; transition: border-color 0.15s; }
+  .compound-card:hover { border-color: var(--accent); }
+  .compound-card .mol-box { width: 100%; height: 150px; border-radius: 0; border: none; border-bottom: 1px solid var(--border); }
+  .card-body { padding: 1rem 1.1rem; }
+  .card-name { font-size: 0.95rem; font-weight: bold; margin-bottom: 0.3rem; }
+  .card-smiles { font-family: monospace; font-size: 0.65rem; color: var(--muted); word-break: break-all; margin-bottom: 0.4rem; }
+  .card-meta { display: flex; gap: 0.4rem; flex-wrap: wrap; margin-bottom: 0.6rem; }
+  .card-bios { font-size: 0.75rem; }
+  .bio-row { display: flex; justify-content: space-between; padding: 0.25rem 0; border-bottom: 1px dashed var(--border); }
+  .bio-row:last-child { border-bottom: none; }
+  .bio-val { font-family: monospace; font-size: 0.72rem; color: var(--accent-dark); }
+
+  #summary-view { display: none; }
+  .summary-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 0.75rem; margin-bottom: 1.5rem; }
+  .stat-card { background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 0.9rem 1.1rem; }
+  .stat-label { font-family: monospace; font-size: 0.65rem; text-transform: uppercase; letter-spacing: 0.07em; color: var(--muted); margin-bottom: 0.35rem; }
+  .stat-value { font-size: 1.8rem; font-weight: bold; color: var(--accent); line-height: 1; }
+  .breakdown-section { margin-bottom: 1.5rem; }
+  .breakdown-section h3 { font-family: monospace; font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.07em; color: var(--muted); margin-bottom: 0.65rem; }
+  .bar-row { display: flex; align-items: center; gap: 0.6rem; margin-bottom: 0.45rem; font-size: 0.78rem; }
+  .bar-label { min-width: 130px; color: var(--text); }
+  .bar-track { flex: 1; background: var(--surface2); border-radius: 2px; height: 7px; overflow: hidden; }
+  .bar-fill { height: 100%; background: var(--accent); border-radius: 2px; }
+  .bar-count { font-family: monospace; font-size: 0.7rem; color: var(--muted); min-width: 28px; text-align: right; }
+
+  #no-data { text-align: center; padding: 3rem; color: var(--muted); font-style: italic; }
+  #load-section { text-align: center; padding: 4rem 2rem; }
+  #load-section p { font-family: monospace; font-size: 0.8rem; color: var(--muted); margin-bottom: 1rem; line-height: 2; }
+  #load-btn { font-family: monospace; font-size: 0.82rem; padding: 0.6rem 1.5rem; background: var(--accent); color: #fff; border: none; border-radius: 5px; cursor: pointer; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Natural Compounds DB <span>🍅</span></h1>
+  <span id="stats-bar">sin datos</span>
+  <span id="rdkit-status">⏳ cargando motor químico (RDKit)…</span>
+</header>
+
+<div class="toolbar">
+  <div class="filter-group">
+    <label>Buscar</label>
+    <input type="text" id="search" placeholder="nombre, SMILES, DOI, autor o fragmento SMILES…">
+  </div>
+  <div class="filter-group">
+    <label>Origen</label>
+    <div class="multiselect" id="origin-multiselect">
+      <button type="button" id="origin-toggle" class="multiselect-toggle">Todos</button>
+      <div class="multiselect-panel" id="origin-panel"></div>
+    </div>
+  </div>
+  <div class="filter-group">
+    <label>Actividad</label>
+    <select id="filter-actividad"><option value="">Todas</option></select>
+  </div>
+  <div class="filter-group">
+    <label>Tipo</label>
+    <select id="filter-tipo"><option value="">Todos</option></select>
+  </div>
+  <div class="filter-group">
+    <label>Estado</label>
+    <select id="filter-status"><option value="">Todos</option></select>
+  </div>
+  <button id="clear-btn">Limpiar</button>
+  <span id="search-hint"></span>
+</div>
+
+<main>
+  <div class="view-toggle">
+    <button class="view-btn active" data-view="table">Tabla</button>
+    <button class="view-btn" data-view="card">Tarjetas</button>
+    <button class="view-btn" data-view="summary">Resumen</button>
+  </div>
+
+  <div id="load-section">
+    <p>Primero ejecutá:<br><strong>python export_to_json.py</strong><br><br>Luego cargá el archivo generado:</p>
+    <button id="load-btn" onclick="document.getElementById('file-input').click()">📂 Cargar compounds_data.json</button>
+    <input type="file" id="file-input" accept=".json" style="display:none">
+    <p style="margin-top:1rem;font-size:0.7rem">También podés arrastrar el archivo a esta ventana</p>
+  </div>
+
+  <div id="table-view" style="display:none">
+    <table>
+      <thead><tr>
+        <th data-col="Nombre">Nombre ↕</th>
+        <th data-col="Origen">Origen ↕</th>
+        <th data-col="SMILES">SMILES</th>
+        <th data-col="Peso_molecular">PM ↕</th>
+        <th data-col="Actividad">Actividad ↕</th>
+        <th data-col="Endpoint">Endpoint ↕</th>
+        <th data-col="Valor">Valor ↕</th>
+        <th data-col="Unidad">Unidad</th>
+        <th data-col="Tipo">Tipo ↕</th>
+        <th data-col="Año">Año ↕</th>
+        <th data-col="Journal">Journal</th>
+        <th>DOI</th>
+      </tr></thead>
+      <tbody id="table-body"></tbody>
+    </table>
+    <div id="no-data" style="display:none">Sin resultados.</div>
+  </div>
+
+  <div id="card-view" style="display:none"></div>
+  <div id="summary-view"></div>
+</main>
+
+<div id="detail-panel">
+  <button class="close-btn" onclick="closeDetail()">✕</button>
+  <div id="detail-content"></div>
+</div>
+
+<script>
+/* ============================================================
+   RDKit.js — carga del motor químico (WASM) vía CDN
+   ============================================================ */
+let RDKit = null;
+let rdkitReady = false;
+const rdkitReadyPromise = window.initRDKitModule({
+  locateFile: file => `https://cdn.jsdelivr.net/npm/@rdkit/rdkit/dist/${file}`
+}).then(mod => {
+  RDKit = mod;
+  rdkitReady = true;
+  document.getElementById('rdkit-status').textContent = '✓ RDKit listo';
+  // si ya hay una búsqueda activa, re-aplicarla (puede ser una subestructura)
+  if (document.getElementById('search').value.trim()) applyFilters();
+  // re-pintar lo que esté visible (tabla no necesita estructuras, cards/detail sí)
+  rerenderVisibleMolecules();
+}).catch(err => {
+  document.getElementById('rdkit-status').textContent = '⚠ RDKit no disponible (sin conexión)';
+  console.error('RDKit load error', err);
+});
+
+let molCache = new Map();   // smiles -> Mol | null   (vive mientras dure el dataset)
+let descCache = new Map();  // smiles -> descriptores | null
+
+function getCachedMol(smiles) {
+  if (!smiles || !RDKit) return null;
+  if (molCache.has(smiles)) return molCache.get(smiles);
+  let m = null;
+  try { m = RDKit.get_mol(smiles); if (m && !m.is_valid()) { m.delete(); m = null; } }
+  catch (e) { m = null; }
+  molCache.set(smiles, m);
+  return m;
+}
+
+function getDescriptors(smiles) {
+  if (descCache.has(smiles)) return descCache.get(smiles);
+  const mol = getCachedMol(smiles);
+  let d = null;
+  if (mol) { try { d = JSON.parse(mol.get_descriptors()); } catch (e) { d = null; } }
+  descCache.set(smiles, d);
+  return d;
+}
+
+function clearMolCaches() {
+  molCache.forEach(m => { if (m && m.delete) m.delete(); });
+  molCache.clear();
+  descCache.clear();
+}
+
+/* Dibuja una molécula (estructura 2D) dentro de un contenedor, con fondo blanco fijo */
+function paintMolecule(containerEl, smiles, w, h) {
+  if (!smiles) { containerEl.innerHTML = '<div class="mol-empty">Sin SMILES</div>'; return; }
+  if (!rdkitReady) { containerEl.innerHTML = '<div class="mol-empty">Cargando RDKit…</div>'; return; }
+  const mol = getCachedMol(smiles);
+  if (!mol) { containerEl.innerHTML = '<div class="mol-empty">SMILES inválido</div>'; return; }
+  try {
+    containerEl.innerHTML = mol.get_svg(w, h);
+  } catch (e) {
+    containerEl.innerHTML = '<div class="mol-empty">No se pudo dibujar</div>';
+  }
+}
+
+/* Línea de propiedades calculadas (MW, LogP, TPSA) debajo de la estructura */
+function propsLineHTML(smiles) {
+  if (!rdkitReady) return '<div class="mol-props"><span class="mono">calculando propiedades…</span></div>';
+  const d = getDescriptors(smiles);
+  if (!d) return '<div class="mol-props"><span class="empty">Sin propiedades calculadas (SMILES inválido)</span></div>';
+  const mw = d.MolWt !== undefined ? d.MolWt.toFixed(2) : 'N/A';
+  const logp = d.MolLogP !== undefined ? d.MolLogP.toFixed(2) : 'N/A';
+  const tpsa = d.TPSA !== undefined ? d.TPSA.toFixed(2) : 'N/A';
+  return `<div class="mol-props">
+    <span><b>MW</b> ${mw} g/mol</span>
+    <span><b>LogP</b> ${logp}</span>
+    <span><b>TPSA</b> ${tpsa} Å²</span>
+  </div>`;
+}
+
+/* Vuelve a pintar las estructuras visibles (tarjetas o panel de detalle) una vez RDKit esté listo */
+function rerenderVisibleMolecules() {
+  document.querySelectorAll('[data-mol-pending="1"]').forEach(el => {
+    const smiles = el.dataset.smiles || '';
+    paintMolecule(el, smiles, parseInt(el.dataset.w)||220, parseInt(el.dataset.h)||150);
+    const propsEl = el.parentElement.querySelector('.mol-props-slot');
+    if (propsEl) propsEl.innerHTML = propsLineHTML(smiles);
+  });
+}
+
+/* Observa cuándo una tarjeta entra en pantalla para recién ahí dibujar su estructura (lazy) */
+function lazyMol(containerEl, smiles, w, h) {
+  containerEl.dataset.smiles = smiles || '';
+  containerEl.dataset.w = w; containerEl.dataset.h = h;
+  containerEl.dataset.molPending = '1';
+  containerEl.innerHTML = '<div class="mol-empty">…</div>';
+  const obs = new IntersectionObserver(entries => {
+    entries.forEach(entry => {
+      if (entry.isIntersecting) {
+        paintMolecule(containerEl, smiles, w, h);
+        const propsEl = containerEl.parentElement.querySelector('.mol-props-slot');
+        if (propsEl) propsEl.innerHTML = propsLineHTML(smiles);
+        containerEl.removeAttribute('data-mol-pending');
+        obs.disconnect();
+      }
+    });
+  }, { rootMargin: '150px' });
+  obs.observe(containerEl);
+}
+
+/* ============================================================
+   Datos
+   ============================================================ */
+let rawData = [];   // datos anidados (un objeto por compuesto)
+let allData = [];   // datos "planos" (una fila por bioactividad) para tabla/filtros
+let filtered = [];
+let sortCol = 'Nombre', sortDir = 1;
+let selectedOrigins = new Set();
+
+document.getElementById('file-input').addEventListener('change', e => {
+  const f = e.target.files[0]; if (!f) return;
+  const r = new FileReader();
+  r.onload = ev => initData(JSON.parse(ev.target.result));
+  r.readAsText(f);
+});
+document.body.addEventListener('dragover', e => e.preventDefault());
+document.body.addEventListener('drop', e => {
+  e.preventDefault();
+  const f = e.dataTransfer.files[0]; if (!f) return;
+  const r = new FileReader();
+  r.onload = ev => initData(JSON.parse(ev.target.result));
+  r.readAsText(f);
+});
+
+function flattenData(data) {
+  const flat = [];
+  data.forEach(c => {
+    const origenesStr = (c.Origenes || []).map(o => o.Origen).filter(Boolean).join(', ');
+    const base = {
+      compound_id: c.compound_id, Nombre: c.Nombre, SMILES: c.SMILES,
+      InChIKey: c.InChIKey, Peso_molecular: c.Peso_molecular, CAS: c.CAS,
+      Origen: origenesStr, _compound: c
+    };
+    if (c.Bioactividades && c.Bioactividades.length) {
+      c.Bioactividades.forEach(b => {
+        flat.push(Object.assign({}, base, {
+          Actividad: b.Actividad, Tipo: b.Tipo, Endpoint: b.Endpoint,
+          Valor: b.Valor, Unidad: b.Unidad, Status: b.Status,
+          BioObservaciones: b.Observaciones,
+          DOI: b.DOI, Autores: b.Autores, Año: b.Año, Journal: b.Journal, Referencia: b.Referencia
+        }));
+      });
+    } else {
+      flat.push(Object.assign({}, base, {
+        Actividad: '', Tipo: '', Endpoint: '', Valor: '', Unidad: '', Status: '',
+        BioObservaciones: '', DOI: '', Autores: '', Año: '', Journal: '', Referencia: ''
+      }));
+    }
+  });
+  return flat;
+}
+
+function initData(data) {
+  clearMolCaches();
+  rawData = data;
+  allData = flattenData(data);
+  document.getElementById('load-section').style.display = 'none';
+  document.getElementById('table-view').style.display = 'block';
+  populateOriginFilter();
+  populateFilter('filter-actividad', 'Actividad');
+  populateFilter('filter-tipo', 'Tipo');
+  populateFilter('filter-status', 'Status');
+  applyFilters();
+}
+
+function populateFilter(id, field) {
+  const sel = document.getElementById(id);
+  sel.innerHTML = `<option value="">${id==='filter-actividad'?'Todas':'Todos'}</option>`;
+  const vals = [...new Set(allData.map(r => r[field]).filter(Boolean))].sort();
+  vals.forEach(v => { const o = document.createElement('option'); o.value = o.textContent = v; sel.appendChild(o); });
+}
+
+function populateOriginFilter() {
+  const allOrigins = new Set();
+  rawData.forEach(c => (c.Origenes || []).forEach(o => { if (o.Origen) allOrigins.add(o.Origen); }));
+  const sorted = [...allOrigins].sort();
+  const panel = document.getElementById('origin-panel');
+  panel.innerHTML = sorted.map(o => `
+    <label class="origin-option">
+      <input type="checkbox" value="${esc(o)}" class="origin-checkbox">
+      ${esc(o)}
+    </label>
+  `).join('');
+  panel.querySelectorAll('.origin-checkbox').forEach(cb => {
+    cb.addEventListener('change', () => {
+      if (cb.checked) selectedOrigins.add(cb.value);
+      else selectedOrigins.delete(cb.value);
+      updateOriginToggleLabel();
+      applyFilters();
+    });
+  });
+}
+
+function updateOriginToggleLabel() {
+  const btn = document.getElementById('origin-toggle');
+  btn.textContent = selectedOrigins.size === 0 ? 'Todos' : [...selectedOrigins].join(' + ');
+}
+
+document.getElementById('origin-toggle').addEventListener('click', e => {
+  e.stopPropagation();
+  document.getElementById('origin-panel').classList.toggle('open');
+});
+document.addEventListener('click', e => {
+  const ms = document.getElementById('origin-multiselect');
+  if (!ms.contains(e.target)) document.getElementById('origin-panel').classList.remove('open');
+});
+
+/* ============================================================
+   Filtros — incluye búsqueda por texto + subestructura SMILES
+   ============================================================ */
+function applyFilters() {
+  const qRaw = document.getElementById('search').value.trim();
+  const q = qRaw.toLowerCase();
+  const actividad = document.getElementById('filter-actividad').value;
+  const tipo = document.getElementById('filter-tipo').value;
+  const status = document.getElementById('filter-status').value;
+  const hint = document.getElementById('search-hint');
+
+  // ¿La búsqueda es un fragmento SMILES válido? (para subestructura)
+  let queryMol = null;
+  let queryIsSmiles = false;
+  if (qRaw.length >= 2 && rdkitReady) {
+    try {
+      const m = RDKit.get_mol(qRaw);
+      if (m && m.is_valid()) { queryMol = m; queryIsSmiles = true; }
+      else if (m) { m.delete(); }
+    } catch (e) { queryIsSmiles = false; }
+  }
+  hint.textContent = queryIsSmiles ? '🔬 buscando también por subestructura' : '';
+
+  filtered = allData.filter(r => {
+    if (selectedOrigins.size > 0) {
+      const rOrigins = (r.Origen || '').split(',').map(s => s.trim());
+      const hasAll = [...selectedOrigins].every(o => rOrigins.includes(o));
+      if (!hasAll) return false;
+    }
+    if (actividad && r.Actividad !== actividad) return false;
+    if (tipo && r.Tipo !== tipo) return false;
+    if (status && r.Status !== status) return false;
+    if (q) {
+      const hay = [r.Nombre, r.SMILES, r.DOI, r.Autores, r.Referencia, r.Journal, r.InChIKey, r.BioObservaciones].join(' ').toLowerCase();
+      let match = hay.includes(q);
+      if (!match && queryIsSmiles && r.SMILES) {
+        const cmol = getCachedMol(r.SMILES);
+        if (cmol) {
+          try {
+            const res = cmol.get_substruct_match(queryMol);
+            match = res && res !== '{}';
+          } catch (e) { match = false; }
+        }
+      }
+      if (!match) return false;
+    }
+    return true;
+  });
+
+  if (queryMol) queryMol.delete();
+
+  sortData(); render();
+}
+
+// Debounce solo para el campo de texto (evita recalcular subestructuras en cada tecla)
+let searchDebounce = null;
+document.getElementById('search').addEventListener('input', () => {
+  clearTimeout(searchDebounce);
+  searchDebounce = setTimeout(applyFilters, 280);
+});
+
+function sortData() {
+  filtered.sort((a, b) => {
+    let av = a[sortCol] || '', bv = b[sortCol] || '';
+    if (['Valor','Peso_molecular','Año'].includes(sortCol)) { av = parseFloat(av)||0; bv = parseFloat(bv)||0; }
+    return av < bv ? -sortDir : av > bv ? sortDir : 0;
+  });
+}
+
+function render() {
+  const uniq = new Set(filtered.map(r => r.Nombre)).size;
+  const withBio = filtered.filter(r => r.Actividad).length;
+  document.getElementById('stats-bar').textContent = `${uniq} compuestos · ${filtered.length} registros · ${withBio} con bioactividad`;
+  const v = document.querySelector('.view-btn.active').dataset.view;
+  if (v === 'table') renderTable();
+  else if (v === 'card') renderCards();
+  else renderSummary();
+}
+
+function renderTable() {
+  const tbody = document.getElementById('table-body');
+  const noData = document.getElementById('no-data');
+  tbody.innerHTML = '';
+  if (!filtered.length) { noData.style.display='block'; return; }
+  noData.style.display = 'none';
+  filtered.forEach(r => {
+    const tr = document.createElement('tr');
+    tr.onclick = () => showDetail(r._compound);
+    tr.innerHTML = `
+      <td><strong>${esc(r.Nombre)}</strong></td>
+      <td>${r.Origen ? r.Origen.split(',').map(o=>`<span class="tag origen">${esc(o.trim())}</span>`).join('') : '<span class="empty">—</span>'}</td>
+      <td class="smiles-cell" title="${esc(r.SMILES)}">${esc(r.SMILES)||'<span class="empty">—</span>'}</td>
+      <td class="mono">${r.Peso_molecular ? parseFloat(r.Peso_molecular).toFixed(2) : '<span class="empty">—</span>'}</td>
+      <td>${r.Actividad ? `<span class="tag">${esc(r.Actividad)}</span>` : '<span class="empty">—</span>'}</td>
+      <td class="mono" style="font-size:0.72rem">${esc(r.Endpoint)||'<span class="empty">—</span>'}</td>
+      <td class="mono">${r.Valor!=='' ? esc(r.Valor) : '<span class="empty">—</span>'}</td>
+      <td class="mono" style="font-size:0.7rem">${esc(r.Unidad)||''}</td>
+      <td style="font-size:0.75rem">${esc(r.Tipo)||'<span class="empty">—</span>'}</td>
+      <td class="mono">${esc(r.Año)||''}</td>
+      <td style="font-size:0.72rem;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(r.Journal)}">${esc(r.Journal)||''}</td>
+      <td>${r.DOI ? `<a class="doi-link" href="https://doi.org/${esc(r.DOI)}" target="_blank" onclick="event.stopPropagation()">DOI ↗</a>` : ''}</td>
+    `;
+    tbody.appendChild(tr);
+  });
+}
+
+function renderCards() {
+  const container = document.getElementById('card-view');
+  container.innerHTML = '';
+  rawDataFiltered().forEach(c => {
+    const card = document.createElement('div');
+    card.className = 'compound-card';
+    card.onclick = () => showDetail(c);
+    const bios = c.Bioactividades || [];
+    const biosHtml = bios.length
+      ? bios.slice(0,4).map(b => `
+          <div class="bio-row">
+            <span><span class="tag">${esc(b.Actividad)}</span> ${b.Endpoint ? `<span style="font-size:0.68rem;color:var(--muted)">${esc(b.Endpoint)}</span>` : ''}</span>
+            <span class="bio-val">${b.Valor!=='' ? esc(b.Valor)+' '+esc(b.Unidad) : '—'}</span>
+          </div>`).join('') + (bios.length > 4 ? `<div style="font-size:0.7rem;color:var(--muted);margin-top:0.25rem">+${bios.length-4} más…</div>` : '')
+      : '<span class="empty">Sin bioactividad registrada</span>';
+    const origenesTags = (c.Origenes||[]).map(o => `<span class="tag origen">${esc(o.Origen)}</span>`).join('');
+
+    const molId = 'mol_' + c.compound_id;
+    card.innerHTML = `
+      <div class="mol-box" id="${molId}" style="height:150px"></div>
+      <div class="card-body">
+        <div class="card-name">${esc(c.Nombre)}</div>
+        <div class="mol-props-slot"></div>
+        ${c.SMILES ? `<div class="card-smiles">${esc(c.SMILES)}</div>` : ''}
+        <div class="card-meta">
+          ${origenesTags}
+        </div>
+        <div class="card-bios">${biosHtml}</div>
+      </div>
+    `;
+    container.appendChild(card);
+    const molEl = card.querySelector('#' + molId);
+    lazyMol(molEl, c.SMILES, 280, 150);
+  });
+}
+
+// devuelve los compuestos (formato anidado) cuyo compound_id está presente en `filtered`
+function rawDataFiltered() {
+  const ids = new Set(filtered.map(r => r.compound_id));
+  return rawData.filter(c => ids.has(c.compound_id));
+}
+
+function renderSummary() {
+  const container = document.getElementById('summary-view');
+  const uniq = new Set(filtered.map(r => r.Nombre)).size;
+  const withBio = filtered.filter(r => r.Actividad).length;
+  const uniqAct = new Set(filtered.map(r => r.Actividad).filter(Boolean)).size;
+  const withDOI = new Set(filtered.map(r => r.DOI).filter(Boolean)).size;
+
+  const countBy = f => {
+    const acc = {};
+    filtered.forEach(r => { if (r[f]) acc[r[f]] = (acc[r[f]]||0)+1; });
+    return Object.entries(acc).sort((a,b) => b[1]-a[1]);
+  };
+
+  const originCounts = {};
+  rawDataFiltered().forEach(c => (c.Origenes||[]).forEach(o => {
+    if (o.Origen) originCounts[o.Origen] = (originCounts[o.Origen]||0)+1;
+  }));
+  const originEntries = Object.entries(originCounts).sort((a,b)=>b[1]-a[1]);
+
+  const bars = (counts) => {
+    const max = counts[0]?.[1]||1;
+    return counts.slice(0,10).map(([l,n]) => `
+      <div class="bar-row">
+        <span class="bar-label">${esc(l)}</span>
+        <div class="bar-track"><div class="bar-fill" style="width:${Math.round(n/max*100)}%"></div></div>
+        <span class="bar-count">${n}</span>
+      </div>`).join('');
+  };
+
+  container.innerHTML = `
+    <div class="summary-grid">
+      <div class="stat-card"><div class="stat-label">Compuestos únicos</div><div class="stat-value">${uniq}</div></div>
+      <div class="stat-card"><div class="stat-label">Registros bioactividad</div><div class="stat-value">${withBio}</div></div>
+      <div class="stat-card"><div class="stat-label">Tipos de actividad</div><div class="stat-value">${uniqAct}</div></div>
+      <div class="stat-card"><div class="stat-label">Referencias DOI</div><div class="stat-value">${withDOI}</div></div>
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:1.5rem">
+      <div class="breakdown-section"><h3>Por origen</h3>${bars(originEntries)}</div>
+      <div class="breakdown-section"><h3>Por actividad</h3>${bars(countBy('Actividad'))}</div>
+      <div class="breakdown-section"><h3>Por tipo de ensayo</h3>${bars(countBy('Tipo'))}</div>
+      <div class="breakdown-section"><h3>Por journal</h3>${bars(countBy('Journal'))}</div>
+    </div>
+  `;
+}
+
+/* ============================================================
+   Panel de detalle
+   ============================================================ */
+function showDetail(c) {
+  const panel = document.getElementById('detail-panel');
+  const origenes = c.Origenes || [];
+  const bios = c.Bioactividades || [];
+  const molId = 'detail_mol_' + c.compound_id;
+
+  document.getElementById('detail-content').innerHTML = `
+    <div class="mol-box" id="${molId}" style="height:220px;margin-bottom:0.5rem"></div>
+    <div class="mol-props-slot"></div>
+
+    <h2 style="margin-top:0.75rem">${esc(c.Nombre)}</h2>
+    <div>${origenes.map(o => `<span class="tag origen" style="margin-bottom:0.3rem;display:inline-block">${esc(o.Origen)}</span>`).join(' ')}</div>
+
+    <div class="detail-section">
+      <h3>Estructura</h3>
+      ${c.SMILES ? `<div class="detail-row"><span class="dk">SMILES</span><span class="dv mono" style="font-size:0.65rem">${esc(c.SMILES)}</span></div>` : ''}
+      ${c.InChIKey ? `<div class="detail-row"><span class="dk">InChIKey</span><span class="dv mono" style="font-size:0.65rem">${esc(c.InChIKey)}</span></div>` : ''}
+      ${c.Peso_molecular ? `<div class="detail-row"><span class="dk">PM (BD)</span><span class="dv mono">${parseFloat(c.Peso_molecular).toFixed(4)} g/mol</span></div>` : ''}
+      ${c.CAS ? `<div class="detail-row"><span class="dk">CAS</span><span class="dv mono">${esc(c.CAS)}</span></div>` : ''}
+    </div>
+
+    ${origenes.length ? `
+    <div class="detail-section">
+      <h3>Orígenes y referencia de descubrimiento (${origenes.length})</h3>
+      ${origenes.map(o => `
+        <div class="ref-card">
+          <div class="ref-title"><span class="tag origen">${esc(o.Origen)}</span></div>
+          ${o.DOI || o.Autores || o.Referencia ? `
+            <div class="ref-meta">
+              ${o.Autores ? `${esc(o.Autores)} ${o.Año ? '('+esc(o.Año)+')' : ''}<br>` : ''}
+              ${o.Journal ? `<em>${esc(o.Journal)}</em><br>` : ''}
+              ${o.Referencia && !o.Autores ? `${esc(o.Referencia)}<br>` : ''}
+              ${o.DOI ? `<a class="doi-link" href="https://doi.org/${esc(o.DOI)}" target="_blank">DOI: ${esc(o.DOI)} ↗</a>` : ''}
+            </div>
+          ` : '<div class="ref-meta">Sin referencia de descubrimiento registrada</div>'}
+        </div>
+      `).join('')}
+    </div>` : ''}
+
+    ${bios.length ? `
+    <div class="detail-section">
+      <h3>Bioactividades (${bios.length})</h3>
+      ${bios.map(b => `
+        <div class="ref-card">
+          <div style="display:flex;justify-content:space-between;margin-bottom:0.25rem">
+            <strong>${esc(b.Actividad)}</strong>
+            <span class="mono" style="color:var(--accent-dark)">${b.Valor!=='' ? esc(b.Valor)+' '+esc(b.Unidad) : ''}</span>
+          </div>
+          ${b.Endpoint ? `<div class="ref-meta">Endpoint: ${esc(b.Endpoint)}</div>` : ''}
+          ${b.Tipo ? `<div class="ref-meta">Tipo: ${esc(b.Tipo)}</div>` : ''}
+          ${b.Observaciones ? `<div class="ref-meta" style="font-style:italic">${esc(b.Observaciones)}</div>` : ''}
+          ${b.DOI || b.Autores || b.Referencia ? `
+          <div style="margin-top:0.4rem;padding-top:0.4rem;border-top:1px solid var(--border)">
+            <div class="ref-meta">
+              ${b.Autores ? `${esc(b.Autores)} ${b.Año ? '('+esc(b.Año)+')' : ''}<br>` : ''}
+              ${b.Journal ? `<em>${esc(b.Journal)}</em><br>` : ''}
+              ${b.Referencia && !b.Autores ? `${esc(b.Referencia)}<br>` : ''}
+              ${b.DOI ? `<a class="doi-link" href="https://doi.org/${esc(b.DOI)}" target="_blank">DOI: ${esc(b.DOI)} ↗</a>` : ''}
+            </div>
+          </div>` : '<div class="ref-meta" style="opacity:0.6">Sin referencia bibliográfica vinculada</div>'}
+        </div>`).join('')}
+    </div>` : ''}
+  `;
+  panel.style.display = 'block';
+
+  const molEl = document.getElementById(molId);
+  const propsEl = document.querySelector('#detail-content .mol-props-slot');
+  paintMolecule(molEl, c.SMILES, 380, 220);
+  propsEl.innerHTML = propsLineHTML(c.SMILES);
+  if (!rdkitReady) { molEl.dataset.molPending = '1'; molEl.dataset.smiles = c.SMILES||''; molEl.dataset.w=380; molEl.dataset.h=220; }
+}
+
+function closeDetail() {
+  document.getElementById('detail-panel').style.display = 'none';
+}
+
+document.querySelectorAll('thead th[data-col]').forEach(th => {
+  th.addEventListener('click', () => {
+    const col = th.dataset.col;
+    sortDir = sortCol === col ? -sortDir : 1;
+    sortCol = col;
+    document.querySelectorAll('thead th').forEach(t => t.classList.remove('sorted'));
+    th.classList.add('sorted');
+    sortData(); renderTable();
+  });
+});
+
+document.querySelectorAll('.view-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.view-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    ['table-view','card-view','summary-view'].forEach(id => document.getElementById(id).style.display='none');
+    const v = btn.dataset.view;
+    const el = document.getElementById(v+'-view');
+    el.style.display = v === 'card' ? 'grid' : 'block';
+    if (allData.length) render();
+  });
+});
+
+['filter-actividad','filter-tipo','filter-status'].forEach(id => {
+  document.getElementById(id).addEventListener('input', applyFilters);
+});
+document.getElementById('clear-btn').addEventListener('click', () => {
+  document.getElementById('search').value = '';
+  ['filter-actividad','filter-tipo','filter-status'].forEach(id => document.getElementById(id).value='');
+  selectedOrigins.clear();
+  document.querySelectorAll('.origin-checkbox').forEach(cb => cb.checked = false);
+  updateOriginToggleLabel();
+  applyFilters();
+});
+
+function esc(s) {
+  if (s===null||s===undefined||s==='') return '';
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+/* ============================================================
+   Carga automática: si compounds_data.json está en la misma
+   carpeta que esta página (ej. publicada en GitHub Pages), se
+   carga sola. Si no existe (ej. abriendo el archivo local con
+   doble click, sin el JSON al lado), no pasa nada y queda
+   disponible el botón de carga manual de siempre.
+   ============================================================ */
+(async function tryAutoLoad() {
+  try {
+    const resp = await fetch('compounds_data.json');
+    if (resp.ok) {
+      const data = await resp.json();
+      initData(data);
+    }
+  } catch (e) {
+    // sin archivo disponible — se mantiene la pantalla de carga manual
+  }
+})();
+</script>
+</body>
+</html>
